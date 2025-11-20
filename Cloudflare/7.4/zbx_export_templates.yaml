@@ -1,0 +1,114 @@
+zabbix_export:
+  version: '7.4'
+  template_groups:
+    - uuid: c2c162144c2d4c5491c8801193af4945
+      name: Templates/Cloud
+  templates:
+    - uuid: b403bc3fe84943e0b48a7505e9071d85
+      template: 'Cloudflare Status by JSON'
+      name: 'Cloudflare Status by JSON'
+      description: |
+        A template for monitoring Cloudflare's Statuspage and checking the status of various services.
+        It works without any external scripts and uses HTTP agent.
+      groups:
+        - name: Templates/Cloud
+      items:
+        - uuid: 2cdff7a6ad0b4669acd7a7f1aff85956
+          name: 'Cloudflare - Get Status JSON'
+          type: HTTP_AGENT
+          key: cloudflare.status.get
+          history: '0'
+          value_type: TEXT
+          description: 'This is the master item responsible for collecting the raw status data from Cloudflare. It uses the HTTP agent to perform a GET request to the Cloudflare Status API endpoint (https://www.cloudflarestatus.com/api/v2/summary.json) every 1 minute.'
+          url: 'https://www.cloudflarestatus.com/api/v2/summary.json'
+      discovery_rules:
+        - uuid: aff41a5691164baeb8946268cd4cab32
+          name: 'Cloudflare Components Discovery'
+          type: DEPENDENT
+          key: cloudflare.components.discovery
+          filter:
+            conditions:
+              - macro: '{#COMPONENT.GROUP}'
+                value: 'true'
+                operator: NOT_MATCHES_REGEX
+              - macro: '{#COMPONENT.NAME}'
+                value: '{$CLOUDFLARE.COUNTRY}'
+              - macro: '{#COMPONENT.NAME}'
+                value: ','
+                operator: NOT_MATCHES_REGEX
+          description: 'This is a Low-Level Discovery (LLD) rule designed to automatically detect and create monitoring entities for every service component provided by Cloudflare (e.g., "API", "DNS", "Dashboard").'
+          item_prototypes:
+            - uuid: 8e3b4268b4f240149c4811cc28f71632
+              name: 'Status: {#COMPONENT.NAME}'
+              type: DEPENDENT
+              key: 'cloudflare.component.status[{#COMPONENT.ID}]'
+              description: 'This is an Item Prototype used by the discovery rule to automatically generate a specific monitoring item for each Cloudflare component found (e.g., "Status: API", "Status: DNS", etc.).'
+              valuemap:
+                name: status
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.components[?(@.id == "{#COMPONENT.ID}")].status.first()'
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var map = {
+                          'operational': 0,
+                          'degraded_performance': 1,
+                          'partial_outage': 2,
+                          'major_outage': 3,
+                          'under_maintenance': 4
+                      };
+                      
+                      var key = value.trim();
+                      
+                      return (map[key] !== undefined) ? map[key] : 5;
+              master_item:
+                key: cloudflare.status.get
+              trigger_prototypes:
+                - uuid: 1e72c913444b4837babe9caa341afa76
+                  expression: 'last(/Cloudflare Status by JSON/cloudflare.component.status[{#COMPONENT.ID}])=3'
+                  name: 'Cloudflare {#COMPONENT.NAME}: Major outage detected'
+                  priority: DISASTER
+                - uuid: 4c88b3f11aa84aff9c862c8bb0d688a3
+                  expression: 'last(/Cloudflare Status by JSON/cloudflare.component.status[{#COMPONENT.ID}])=2'
+                  name: 'Cloudflare {#COMPONENT.NAME}: Partial outage detected'
+                  priority: HIGH
+                - uuid: f832babf69314a56b65aa5f44d1318e6
+                  expression: 'last(/Cloudflare Status by JSON/cloudflare.component.status[{#COMPONENT.ID}])=1'
+                  name: 'Cloudflare {#COMPONENT.NAME}: Performance degraded'
+                  priority: WARNING
+                - uuid: d0098df3d3794773aa39295b0dd1bd97
+                  expression: 'last(/Cloudflare Status by JSON/cloudflare.component.status[{#COMPONENT.ID}])=4'
+                  name: 'Cloudflare {#COMPONENT.NAME}: Under maintenance'
+                  priority: INFO
+          master_item:
+            key: cloudflare.status.get
+          lld_macro_paths:
+            - lld_macro: '{#COMPONENT.GROUP}'
+              path: $.group
+            - lld_macro: '{#COMPONENT.ID}'
+              path: $.id
+            - lld_macro: '{#COMPONENT.NAME}'
+              path: $.name
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.components
+      macros:
+        - macro: '{$CLOUDFLARE.COUNTRY}'
+          description: 'Select the country from which to obtain information'
+      valuemaps:
+        - uuid: 75f022dd9e714c16803a6490b960003c
+          name: status
+          mappings:
+            - value: '0'
+              newvalue: operational
+            - value: '1'
+              newvalue: degraded_performance
+            - value: '2'
+              newvalue: partial_outage
+            - value: '3'
+              newvalue: major_outage
+            - value: '4'
+              newvalue: under_maintenance
